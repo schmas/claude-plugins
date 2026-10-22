@@ -31,6 +31,8 @@ declare module 'claude-code' {
       mode: CleanViewMode
       checklist: CleanViewChecklist
       tick: number
+      /** True once the model has the guide, in the system prompt or beside a prompt. */
+      isGuided: boolean
     }
   }
 }

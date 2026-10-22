@@ -30,6 +30,9 @@ async function boot($: Engine, on: On, start: Start = {}): Promise<MockClock> {
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
+  on('prompt.compose', () => ({ sections: [] }))
+  on('prompt.submit', ($, e) => ({ text: e.text, context: e.context }))
+  on('tool.list', () => ({ value: [{ name: 'Bash', description: 'Run a command' }] }) as never)
   on('classic.Notification', () => ({}))
   // The engine's own band beneath the plugin: empty.
   on('ui.render', ($, e) => h($.ui.resolve(e).Box, { key: 'engine' }) as RenderElement)
@@ -45,6 +48,18 @@ async function boot($: Engine, on: On, start: Start = {}): Promise<MockClock> {
   }
 
   return clock
+}
+
+/** Renders the system prompt the way the engine does before each request it sends. */
+function compose($: Engine) {
+  return $.prompt.compose({
+    model: 'claude-opus-5-5',
+    promptModel: 'claude-opus-5-5',
+    surfaces: ['terminal'],
+    tools: ['Bash', PLAN],
+    outputStyle: null,
+    traits: [],
+  })
 }
 
 function band<S extends (typeof SURFACES)[number]>(surface: S) {
@@ -155,6 +170,7 @@ test('tools are denied before a plan exists and allowed after', async ($, on) =>
     return { result: { stdout: 'ok', stderr: '', interrupted: false }, text: 'ok' }
   })
   await boot($, on)
+  await compose($)
 
   const before = await $.tool.call({ tool: 'Bash', command: 'ls' } as never)
   expect(before.deny ?? before.text ?? '').toContain('plan_steps')
@@ -234,12 +250,50 @@ test('/simple with no argument cycles on, both, off', async ($, on) => {
 test('the plan gate stays on in both mode and is off in off mode', async ($, on) => {
   on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: 'ok', stderr: '', interrupted: false }, text: 'ok' }))
   await boot($, on)
+  await compose($)
 
   await $.command.run({ command: 'simple', args: 'both' } as never)
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).deny).toContain('plan_steps')
 
   await $.command.run({ command: 'simple', args: 'off' } as never)
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).deny).toBeUndefined()
+})
+
+test('no tool is denied while the model was never told to plan', async ($, on) => {
+  let ranBash = 0
+  on('tool.call', { tool: 'Bash' }, () => {
+    ranBash += 1
+
+    return { result: { stdout: 'ok', stderr: '', interrupted: false }, text: 'ok' }
+  })
+  await boot($, on)
+
+  // A plugin above skipped the prompt.compose hook: the system prompt has no guide.
+  const ran = await $.tool.call({ tool: 'Bash', command: 'ls' } as never)
+  expect(ran.deny).toBeUndefined()
+  expect(ranBash).toBe(1)
+})
+
+test('with no guide in the system prompt, the first prompt carries it and the gate follows', async ($, on) => {
+  on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: 'ok', stderr: '', interrupted: false }, text: 'ok' }))
+  await boot($, on)
+
+  const first = await $.prompt.submit({ text: 'Build my landing page' } as never)
+  expect(first.context?.join('\n')).toMatch(/# Clean View[\s\S]*plan_steps/)
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).deny).toContain('plan_steps')
+
+  // The guide stays in the conversation, so later prompts do not repeat it.
+  const second = await $.prompt.submit({ text: 'Now add a footer' } as never)
+  expect(second.context ?? []).toEqual([])
+})
+
+test('with the guide in the system prompt, a prompt carries no copy of it', async ($, on) => {
+  await boot($, on)
+  const composed = await compose($)
+  expect(composed.sections.map(one => one.id)).toContain('clean-view:checklist')
+
+  const entered = await $.prompt.submit({ text: 'Build my landing page' } as never)
+  expect(entered.context ?? []).toEqual([])
 })
 
 test('off mode tells the model to skip the Clean View tools', async ($, on) => {

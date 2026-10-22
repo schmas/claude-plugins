@@ -101,6 +101,7 @@ const MODE = { plugin: 'clean-view', key: 'mode' } as const
 const mode = atom(MODE, 'on' as CleanViewMode)
 const checklist = atom({ plugin: 'clean-view', key: 'checklist' } as const, EMPTY)
 const tick = atom({ plugin: 'clean-view', key: 'tick' } as const, 0)
+const isGuided = atom({ plugin: 'clean-view', key: 'isGuided' } as const, false)
 
 /** Turns any step or job name into short plain English with no code in it. */
 export function cleanName(raw: string): string {
@@ -180,6 +181,20 @@ async function isTracking($: Engine): Promise<boolean> {
 /** Tool rows are hidden only in `on`; `both` keeps them next to the checklist. */
 async function isHiding($: Engine): Promise<boolean> {
   return (await currentMode($)) === 'on'
+}
+
+/**
+ * Tools wait for a plan only once the model was told to plan. A plugin that
+ * runs first can skip the hooks that tell it, and the model cannot follow a rule it never got.
+ */
+async function mustPlanFirst($: Engine): Promise<boolean> {
+  return (await isTracking($)) && (await read($, isGuided)) && !(await read($, checklist)).isPlanned
+}
+
+async function markGuided($: Engine): Promise<void> {
+  if (!(await read($, isGuided))) {
+    await update($, isGuided, () => true)
+  }
 }
 
 function isRunning(phase: CleanViewPhase): boolean {
@@ -958,8 +973,25 @@ export function registerCleanView(on: On): void {
     }
 
     const sections = composed.sections.filter(section => section.id !== SECTION_ID)
+    await markGuided($)
 
     return { ...composed, sections: [...sections, { id: SECTION_ID, text: guide(e.tools), scope: 'session' as const }] }
+  })
+
+  // A plugin that runs first can skip the prompt.compose hook. The guide then goes beside the next prompt, once.
+  on('prompt.submit', async ($, e, next) => {
+    if (e.command !== undefined || !(await isTracking($)) || (await read($, isGuided))) {
+      return next(e)
+    }
+
+    const text = guide((await $.tool.list()).map(one => one.name))
+    const entered = await next({ ...e, context: [...(e.context ?? []), text] })
+
+    if (entered.context?.includes(text) === true) {
+      await markGuided($)
+    }
+
+    return entered
   })
 
   // Off: the model is told to leave the Clean View tools alone, not only the checklist section.
@@ -1002,7 +1034,7 @@ export function registerCleanView(on: On): void {
     const input = e as unknown as Record<string, unknown>
     const isMain = e.agentId === undefined
 
-    if (isMain && !ALWAYS_ALLOWED.has(tool) && (await isTracking($)) && !(await read($, checklist)).isPlanned) {
+    if (isMain && !ALWAYS_ALLOWED.has(tool) && (await mustPlanFirst($))) {
       return { deny: GATE_MESSAGE }
     }
 
