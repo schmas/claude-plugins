@@ -1,0 +1,15 @@
+{
+  "name": "skillbox",
+  "version": "0.1.0",
+  "description": "Skillbox: a growing set of general-purpose skills. Starts with media-processing (FFmpeg, ImageMagick, RMBG).",
+  "author": {
+    "name": "schmas"
+  },
+  "keywords": [
+    "skills",
+    "media",
+    "ffmpeg",
+    "imagemagick"
+  ],
+  "license": "MIT"
+}

@@ -20,6 +20,14 @@
       "version": "0.1.0",
       "category": "ui",
       "tags": ["mod", "function-hooks", "ui", "model", "effort"]
+    },
+    {
+      "name": "skillbox",
+      "source": "./plugins/skillbox",
+      "description": "Skillbox: a growing set of general-purpose skills. Includes media-processing: FFmpeg video/audio, ImageMagick images, RMBG background removal, with helper scripts for conversion, web video optimization and batch resize.",
+      "version": "0.1.0",
+      "category": "skills",
+      "tags": ["skills", "media", "ffmpeg", "imagemagick", "rmbg"]
     }
   ]
 }
